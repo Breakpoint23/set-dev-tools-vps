@@ -949,7 +949,6 @@ require('lazy').setup({
   { -- Highlight, edit, and navigate code
     'nvim-treesitter/nvim-treesitter',
     build = ':TSUpdate',
-    main = 'nvim-treesitter.configs', -- Sets main module to use for opts
     -- [[ Configure Treesitter ]] See `:help nvim-treesitter`
     opts = {
       ensure_installed = {
@@ -985,6 +984,75 @@ require('lazy').setup({
       },
       indent = { enable = true, disable = { 'ruby' } },
     },
+    config = function(_, opts)
+      require('nvim-treesitter.configs').setup(opts)
+
+      -- Compatibility fix for nvim-treesitter master on Neovim 0.12+/0.13-dev,
+      -- where match[id] in query directives/predicates is a list of TSNodes.
+      local query = require 'vim.treesitter.query'
+      local html_script_types = {
+        importmap = 'json',
+        module = 'javascript',
+        ['application/ecmascript'] = 'javascript',
+        ['text/ecmascript'] = 'javascript',
+      }
+      local info_aliases = { ex = 'elixir', pl = 'perl', sh = 'bash', uxn = 'uxntal', ts = 'typescript' }
+      local function first_node(n)
+        return type(n) == 'table' and n[1] or n
+      end
+
+      query.add_directive('set-lang-from-info-string!', function(match, _, bufnr, pred, metadata)
+        local node = first_node(match[pred[2]])
+        if not node then
+          return
+        end
+        local alias = vim.treesitter.get_node_text(node, bufnr):lower()
+        metadata['injection.language'] = vim.filetype.match { filename = 'a.' .. alias } or info_aliases[alias] or alias
+      end, { force = true })
+
+      query.add_directive('set-lang-from-mimetype!', function(match, _, bufnr, pred, metadata)
+        local node = first_node(match[pred[2]])
+        if not node then
+          return
+        end
+        local value = vim.treesitter.get_node_text(node, bufnr)
+        local configured = html_script_types[value]
+        if configured then
+          metadata['injection.language'] = configured
+        else
+          local parts = vim.split(value, '/', {})
+          metadata['injection.language'] = parts[#parts]
+        end
+      end, { force = true })
+
+      query.add_directive('downcase!', function(match, _, bufnr, pred, metadata)
+        local id = pred[2]
+        local node = first_node(match[id])
+        if not node then
+          return
+        end
+        local text = vim.treesitter.get_node_text(node, bufnr, { metadata = metadata[id] }) or ''
+        metadata[id] = metadata[id] or {}
+        metadata[id].text = string.lower(text)
+      end, { force = true })
+
+      query.add_predicate('nth?', function(match, _, _, pred)
+        local node = first_node(match[pred[2]])
+        local n = tonumber(pred[3])
+        if node and n and node:parent() and node:parent():named_child_count() > n then
+          return node:parent():named_child(n) == node
+        end
+        return false
+      end, { force = true })
+
+      query.add_predicate('kind-eq?', function(match, _, _, pred)
+        local node = first_node(match[pred[2]])
+        if not node then
+          return true
+        end
+        return vim.tbl_contains({ unpack(pred, 3) }, node:type())
+      end, { force = true })
+    end,
     -- There are additional nvim-treesitter modules that you can use to interact
     -- with nvim-treesitter. You should go explore a few and see what interests you:
     --
